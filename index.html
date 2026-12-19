@@ -844,7 +844,7 @@ R.setAnimationLoop(()=>{
  const dt=Math.min(clock.getDelta(),.05); now+=dt;
  const perks=EmberStep2.getPerks(game);
  let ix=joy.x+(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0);
- let iz=-joy.y+(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0);
+ let iz=joy.y+(keys.has('KeyS')||keys.has('ArrowDown')?1:0)-(keys.has('KeyW')||keys.has('ArrowUp')?1:0);
  if(open)ix=iz=0;
  const len=Math.hypot(ix,iz), spd=(sneak?3.5:9)*perks.moveSpeedMultiplier;
  if(len>.1){s.x+=(ix/len)*spd*dt;s.z+=(iz/len)*spd*dt;player.rotation.y=Math.atan2(ix,iz)}
