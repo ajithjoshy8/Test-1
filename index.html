@@ -127,6 +127,13 @@ for(let j=0;j<=N;j++)for(let i=0;i<=N;i++)H.push(rawHeight(i*C-S/2,j*C-S/2));
 function sample(A,n,size,x,z){const c=size/n,a=clamp((x+size/2)/c,0,n-.001),b=clamp((z+size/2)/c,0,n-.001),i=a|0,j=b|0,u=a-i,v=b-j,k=j*(n+1)+i;return u+v<1?A[k]+(A[k+1]-A[k])*u+(A[k+n+1]-A[k])*v:A[k+n+2]+(A[k+n+1]-A[k+n+2])*(1-u)+(A[k+1]-A[k+n+2])*(1-v);}
 const ISL=[5,6,7,8].map((pi,k)=>{const o={cx:PLACES[pi].x,cz:PLACES[pi].y,S:520,M:104,H:[]};for(let j=0;j<=o.M;j++)for(let i=0;i<=o.M;i++){const x=i*5-260,z=j*5-260,r=Math.hypot(x,z)/260;let h=[6,10,5,8][k]+noise(x/60+50,z/60+50)*[6,8,2,6][k];if(k===1)h+=95*Math.exp(-r*r/.1); if(k===3)h+=25*Math.exp(-((r-.4)**2)/.01);const e=smooth(r,.5,1); o.H.push(h*(1-e)-8*e);}return o;});
 function height(x,z){for(const o of ISL)if(Math.abs(x-o.cx)<o.S/2&&Math.abs(z-o.cz)<o.S/2)return sample(o.H,o.M,o.S,x-o.cx,z-o.cz);return sample(H,N,S,x,z);}
+/* FIX 2: rivers (data + polyline samples for map) */
+const RIVERS=[
+ [[-950,-520],[-460,-220],[-90,140],[290,560],[760,920]],
+ [[-780,740],[-320,560],[120,360],[540,40],[930,-340]],
+ [[120,-960],[80,-420],[-40,40],[-260,520],[-520,960]]
+].map(pts=>new THREE.CatmullRomCurve3(pts.map(([x,z])=>new V(x,0,z))));
+const RIVER_SAMPLES=RIVERS.map(c=>c.getSpacedPoints(120));
 const PERKS=[['swift_stride','Swift Stride','+12% movement speed',1],['iron_lungs','Iron Lungs','-18% hunger and thirst drain',1],['keen_edge','Keen Edge','+25% damage to predators',1],['field_crafter','Field Crafter','-20% cooking time',2],['master_builder','Master Builder','-15% building cost',2],['deep_diver','Deep Diver','+35% oxygen',2]];
 const xpNeed=l=>Math.round(100*1.35**(l-1));
 const CHESTS=[['reef',140,1090,'Sunken Supply Crate',{wood:6,fiber:4,berry:3}],['shoal',820,155,'Lighthouse Lockbox',{ore:4,stone:5,bandage:2}],['trench',-260,-1180,'Survey Cache',{ore:6,wood:5,remedy:2}],['basin',-1260,1440,'Ember Reliquary',{ore:8,cooked:3,bandage:3}]];
@@ -244,7 +251,8 @@ class GameServer{
  load(key='test1.v4'){const d=this.read(key);if(d)this.apply(d);return !!d}
 }
 const game=new GameServer(); game.boot(); const s=game.s;
-const R=new THREE.WebGLRenderer({antialias:true}); document.body.prepend(R.domElement);
+/* preserveDrawingBuffer:true for photo capture (FIX) */
+const R=new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true}); document.body.prepend(R.domElement);
 R.shadowMap.enabled=true;
 const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(50,1,.3,2500);
 scene.fog=new THREE.Fog(0,90,600); scene.background=new THREE.Color();
@@ -413,7 +421,7 @@ function fishing(){
  const c=(now-fly)/1; caught.visible=c>=0&&c<1;
  if(caught.visible){const o=caught.userData;caught.position.set(o.x+(s.x-o.x)*c,c*(player.position.y+1.8)+Math.sin(c*Math.PI)*3,o.z+(s.z-o.z)*c);caught.rotation.set(Math.sin(now*20)*.5,now*6,0)}
 }
-/* ---------- Character animation ---------- */
+/* ---------- Character animation (idle/walk/sprint/sneak/swing/jump) ---------- */
 let animPhase=0;
 function animate(dt,len,sprint){
  if(swing>0)swing=Math.max(0,swing-dt);
@@ -422,40 +430,33 @@ function animate(dt,len,sprint){
  animPhase+=dt*rate;
  const stride=moving?(sprint?.85:.55):0;
  const sw=Math.sin(animPhase), sw2=Math.sin(animPhase*2);
- // Legs
  parts.leftLeg.rotation.x=sw*stride;
  parts.rightLeg.rotation.x=-sw*stride;
  parts.leftKnee.rotation.x=moving?Math.max(0,-sw)*1.3*stride+.1*stride:0;
  parts.rightKnee.rotation.x=moving?Math.max(0,sw)*1.3*stride+.1*stride:0;
- // Arms
  parts.leftArm.rotation.x=-sw*stride*.8;
  parts.rightArm.rotation.x=sw*stride*.8;
  parts.leftElbow.rotation.x=moving?-.3-.25*Math.max(0,-sw):-.08;
  parts.rightElbow.rotation.x=moving?-.3-.25*Math.max(0,sw):-.08;
  parts.leftArm.rotation.z=.14;
  parts.rightArm.rotation.z=-.14;
- // Torso + head sway
  parts.torso.rotation.y=sw*stride*.14;
  parts.torso.rotation.x=(moving?(sprint?.18:.08):0)+Math.sin(now*2)*.015;
  parts.head.rotation.y=-sw*stride*.1;
  parts.hips.position.y=.92+Math.abs(sw2)*(moving?.05:.012);
  parts.hips.rotation.z=sw*stride*.05;
- // Idle arms hang straight
  if(!moving){parts.leftArm.rotation.x*=.2;parts.rightArm.rotation.x*=.2}
- // Sneak crouch
  if(sneak&&!s.sail){
   parts.hips.position.y=.72;
   parts.leftLeg.rotation.x=-.45;parts.rightLeg.rotation.x=-.45;
   parts.leftKnee.rotation.x=.75;parts.rightKnee.rotation.x=.75;
   parts.torso.rotation.x=.35;
  }
- // Jump / fall
  if(jumpY>0||vy>0){
   parts.leftLeg.rotation.x=-.55;parts.rightLeg.rotation.x=-.3;
   parts.leftKnee.rotation.x=.95;parts.rightKnee.rotation.x=.65;
   parts.leftArm.rotation.x=-1.2;parts.rightArm.rotation.x=-1.2;
  }
- // Attack / chop swing
  if(swing>0){
   const u=1-swing/.8, arc=Math.sin(u*Math.PI);
   parts.rightArm.rotation.x=-2.4*arc;
@@ -464,12 +465,10 @@ function animate(dt,len,sprint){
   parts.torso.rotation.y-=.35*arc;
   parts.head.rotation.y-=.15*arc;
  }
- // Weapon meshes
  const wpn=s.weapon;
  tool.visible=wpn==='fists';
  spearMesh.visible=wpn==='spear';
  bowMesh.visible=wpn==='bow';
- // Flashlight
  beam.intensity=aiming?2.5:0;
  beam.visible=aiming;
 }
@@ -488,8 +487,40 @@ const modes=['Isometric','Third-person wide','Third-person close','First-person'
 let qmode=0, showPerf=false, shoot=null, bolt=5, flash=0, stepT=0, fpsT=0, fpsN=0, fps=60, lowN=0, lastDoc=null, planK=null, planRot=0, planPos=null, mode=0, yaw=0, pitch=.3, zoom=1, sneak=false, auto=0, vy=0, jumpY=0, range=220, now=0, swing=0, toastT=0, high=true, resting=false, snap=true;
 function resize(){R.setPixelRatio(high?Math.min(devicePixelRatio,2):1);R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?62:48;cam.updateProjectionMatrix()}
 addEventListener('resize',resize); resize();
+/* FIX 1: compass ticks populated from player yaw + pin */
+function updateCompass(){
+ const el=$('compass'); if(!el) return;
+ const cb=((yaw*180/Math.PI)%360+360)%360;
+ const cards=[['N',0],['NE',45],['E',90],['SE',135],['S',180],['SW',225],['W',270],['NW',315]];
+ let html='';
+ for(const [c,b] of cards){
+  const diff=((b-cb+540)%360)-180;
+  if(Math.abs(diff)<=90){
+   html+=`<span class="cc" style="left:${50+diff/90*46}%">${c}</span>`;
+  }
+ }
+ if(s.pin){
+  const px=s.pin.x-s.x, pz=s.pin.z-s.z;
+  const pb=((Math.atan2(px,-pz)*180/Math.PI)%360+360)%360;
+  const diff=((pb-cb+540)%360)-180;
+  if(Math.abs(diff)<=90){
+   html+=`<span class="cc" style="left:${50+diff/90*46}%;color:#ffe600;font-size:13px">▼</span>`;
+  }
+ }
+ el.innerHTML=html;
+}
 function nearestPrey(range){const list=[...deer.filter(d=>!d.dead).map(d=>({d,g:d.g,hp:d.hp})),...rabbits.filter(r=>!r.dead).map(r=>({d:r,g:r.g,hp:r.hp}))].map(o=>{const dx=o.g.position.x-s.x,dz=o.g.position.z-s.z,dist=Math.hypot(dx,dz);return {...o,dist,ang:Math.atan2(dx,dz)}}).filter(o=>o.dist<=range);return list.sort((a,b)=>a.dist-b.dist)[0]||null}
-function attack(target){const w=game.activeWeapon(),d=target.d;d.hp-=w.dmg;player.rotation.y=Math.atan2(d.g.position.x-s.x,d.g.position.z-s.z);showHit('-'+w.dmg+' HP');if(d.hp<=0){d.dead=now+60;d.g.visible=false;const q=w.meat;s.inv.meat+=q;s.inv.fiber+=1;s.stats.meat+=q;game.say('Hunted! +'+q+' meat, +1 fiber');game.xp(25)}else game.say('Hit for '+w.dmg+' ('+Math.max(0,d.hp)+' HP left)')}
+/* FIX 8: Keen Edge perk +30 xp per doc */
+function attack(target){
+ const w=game.activeWeapon(),d=target.d;
+ const mult=game.perk('keen_edge')?1.25:1;
+ const dmg=Math.round(w.dmg*mult);
+ d.hp-=dmg;
+ player.rotation.y=Math.atan2(d.g.position.x-s.x,d.g.position.z-s.z);
+ showHit('-'+dmg+' HP');
+ if(d.hp<=0){d.dead=now+60;d.g.visible=false;const q=w.meat;s.inv.meat+=q;s.inv.fiber+=1;s.stats.meat+=q;game.say('Hunted! +'+q+' meat, +1 fiber');game.xp(30)}
+ else game.say('Hit for '+dmg+' ('+Math.max(0,d.hp)+' HP left)');
+}
 function lootChest(){for(const [id,x,z,name,loot] of CHESTS){if(s.looted.includes(id))continue;if(Math.hypot(s.x-x,s.z-z)<5){s.looted.push(id);for(const [k,q] of Object.entries(loot))s.inv[k]+=q;game.say('Looted '+name);game.xp(25);return true}}return false}
 function lootWreck(){const w=game.wrecks.find(w=>w.until<now&&game.near(w,5.5));if(!w)return false;w.until=now+180;s.inv.wood+=4;s.inv.fiber+=3;game.say('Salvaged '+w.name);game.xp(18);return true}
 function hitPredator(){return false}
@@ -547,7 +578,22 @@ const actions={
  go:i=>{diving=false;if(+i&&!s.found.includes(+i))return;s.x=PLACES[i].x;s.z=PLACES[i].y-16;show('')},
  quality:()=>{qmode=(qmode+1)%3;applyQ(qmode!==2);savePrefs();show('settings')},
  sound:()=>{Snd.mute(!Snd.muted);savePrefs();show('settings')}, perf:()=>{showPerf=!showPerf;$('perf').hidden=!showPerf;show('settings')}, selftest:()=>show('selftest'),
- photo:()=>{const i=game.photoSpot();if(i<0)return game.say('Get closer to a landmark first');shoot=i},
+ /* Real photo capture (FIX 15) */
+ photo:()=>{
+  const i=game.photoSpot();
+  if(i<0)return game.say('Get closer to a landmark first');
+  try{
+   const src=R.domElement;
+   const c=document.createElement('canvas');
+   const scale=Math.min(1, 400/Math.max(src.width,src.height));
+   c.width=Math.round(src.width*scale); c.height=Math.round(src.height*scale);
+   c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+   const dataURL=c.toDataURL('image/jpeg', 0.4);
+   s.photos[i]=dataURL;
+   game.say('Photo saved: '+PLACES[i].n+' (open Journal to view)');
+   game.xp(20);
+  }catch(e){ game.say('Photo failed: '+e.message); }
+ },
  speak:id=>{const d=DOCS.find(x=>x.id===id)||lastDoc;try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(d.x))}catch{game.say('Audio playback is not available here')}},
  save:()=>game.say(game.save()?'Saved':'Saving is blocked here'),
  restore:k=>{if(game.load('test1.v4.'+k)){rebuild();game.say('Backup restored')}else game.say('No backup yet')},
@@ -577,13 +623,58 @@ cv.onwheel=e=>zoom=clamp(zoom+e.deltaY*.001,.6,1.8);
 const rx=$('radar').getContext('2d');
 $('radar').onpointerdown=e=>{const r=$('radar').getBoundingClientRect();s.pin={x:s.x+((e.clientX-r.left)/r.width-.5)*2*range,z:s.z+((e.clientY-r.top)/r.height-.5)*2*range}};
 function radar(){rx.fillStyle='#4d5a3a';rx.fillRect(0,0,256,256);const dot=(x,z,c,r=5,edge)=>{let dx=(x-s.x)/range*128,dz=(z-s.z)/range*128,l=Math.hypot(dx,dz);if(l>112){if(!edge)return;dx*=112/l;dz*=112/l}rx.fillStyle=c;rx.beginPath();rx.arc(128+dx,128+dz,r,0,7);rx.fill()};road.forEach((p,i)=>i%3||dot(p.x,p.z,'#b59568',3));deer.forEach(d=>d.dead||dot(d.g.position.x,d.g.position.z,'#e8b070',3));rabbits.forEach(r=>r.dead||dot(r.g.position.x,r.g.position.z,'#f2e8dc',2));game.wrecks.forEach(w=>w.until<now&&dot(w.x,w.z,'#ffc145',4));s.built.forEach(b=>dot(b.x,b.z,'#ff8a1c'));game.bots.forEach(b=>dot(b.x,b.z,'#6fe0ff',5));PLACES.forEach(p=>dot(p.x,p.y,'#'+p.c.toString(16).padStart(6,'0'),8,true));if(s.pin)dot(s.pin.x,s.pin.z,'#ffe600',9,true);rx.save();rx.translate(128,128);rx.rotate(Math.PI-player.rotation.y);rx.fillStyle='#fff4';rx.beginPath();rx.moveTo(0,0);rx.arc(0,0,55,-2.1,-1.05);rx.fill();rx.fillStyle='#fff';rx.beginPath();rx.moveTo(0,-13);rx.lineTo(8,9);rx.lineTo(-8,9);rx.fill();rx.restore();rx.fillStyle='#fff';rx.font='bold 24px sans-serif';rx.fillText('N',120,28);}
-function hud(){$('wpnBtn').textContent=game.activeWeapon().icon;fogReveal(s.x,s.z,230);for(const b of s.built)if(b.k==='watchtower'&&game.ready(b))fogReveal(b.x,b.z,450);$('pill').textContent=`LV ${s.level} · ${Math.round(s.xp/xpNeed(s.level)*100)}%${s.sp?' · +'+s.sp+' SP':''}`;$('o2').hidden=!submerged&&s.oxygen>=game.maxO2()-.5;$('o2t').textContent=Math.round(s.oxygen/game.maxO2()*100)+'%';$('o2f').style.width=clamp(s.oxygen/game.maxO2()*100,0,100)+'%';$('hp').firstChild.style.width=s.hp+'%';$('hp').lastChild.textContent=Math.ceil(s.hp)+'/100';$('needs').innerHTML=[['stamina','#e8c84a'],['energy','#a57be0'],['hunger','#d98a3a'],['thirst','#48a8e0'],['warmth','#e8604a']].map(([k,c])=>`<div class="bar" title="${k}"><i style="width:${s[k]}%;background:${c}"></i></div>`).join('');const z=PLACES.reduce((a,p)=>Math.hypot(p.x-s.x,p.y-s.z)<Math.hypot(a.x-s.x,a.y-s.z)?p:a);$('zone').textContent=' · '+z.z;$('treat').hidden=!(s.bleed||s.sprain||s.infection);$('obj').textContent='📍 '+(MAIN.find(([n])=>!s.done.includes(n))?.[1]||'Story complete. Explore freely');$('buffs').textContent=(s.sail?'⛵':'')+(diving?'🤿':'')+(s.bleed?'🩸':'')+(s.sprain?'🦵':'')+(s.infection?'🤒':'')+(s.energy<25?'😴':'')+(s.pot?s.pot.t>0?'🍳':'🍽️':'')+(sneak?'🤫':'')+(s.inv.axe?'🪓':'')+(s.rain?'💧':'')+(s.built.some(b=>b.k==='campfire'&&game.near(b,9))?'🔥':'');$('weather').textContent=`${s.storm?'⛈':s.rain?'🌧':s.time<6||s.time>=19?'🌙':'☀️'} ${String(s.time|0).padStart(2,'0')}:00`;const i=s.inv;$('bag').innerHTML=`🎒<div style="font-size:9px">${Object.values(i).reduce((a,b)=>a+b)}</div>`;for(const [id,icon,q] of [['food','🍖',i.cooked+i.berry],['water','💧',i.water],['campfire','🔥',Math.min(i.wood/5,i.stone/2)|0],['shelter','⛺',Math.min(i.wood/12,i.fiber/6)|0]])$(id).innerHTML=icon+`<small>${q}</small>`;radar();}
+function hud(){$('wpnBtn').textContent=game.activeWeapon().icon;fogReveal(s.x,s.z,230);for(const b of s.built)if(b.k==='watchtower'&&game.ready(b))fogReveal(b.x,b.z,450);$('pill').textContent=`LV ${s.level} · ${Math.round(s.xp/xpNeed(s.level)*100)}%${s.sp?' · +'+s.sp+' SP':''}`;$('o2').hidden=!submerged&&s.oxygen>=game.maxO2()-.5;$('o2t').textContent=Math.round(s.oxygen/game.maxO2()*100)+'%';$('o2f').style.width=clamp(s.oxygen/game.maxO2()*100,0,100)+'%';$('hp').firstChild.style.width=s.hp+'%';$('hp').lastChild.textContent=Math.ceil(s.hp)+'/100';$('needs').innerHTML=[['stamina','#e8c84a'],['energy','#a57be0'],['hunger','#d98a3a'],['thirst','#48a8e0'],['warmth','#e8604a']].map(([k,c])=>`<div class="bar" title="${k}"><i style="width:${s[k]}%;background:${c}"></i></div>`).join('');const z=PLACES.reduce((a,p)=>Math.hypot(p.x-s.x,p.y-s.z)<Math.hypot(a.x-s.x,a.y-s.z)?p:a);$('zone').textContent=' · '+z.z;$('treat').hidden=!(s.bleed||s.sprain||s.infection);$('obj').textContent='📍 '+(MAIN.find(([n])=>!s.done.includes(n))?.[1]||'Story complete. Explore freely');$('buffs').textContent=(s.sail?'⛵':'')+(diving?'🤿':'')+(s.bleed?'🩸':'')+(s.sprain?'🦵':'')+(s.infection?'🤒':'')+(s.energy<25?'😴':'')+(s.pot?s.pot.t>0?'🍳':'🍽️':'')+(sneak?'🤫':'')+(s.inv.axe?'🪓':'')+(s.rain?'💧':'')+(s.built.some(b=>b.k==='campfire'&&game.near(b,9))?'🔥':'');$('weather').textContent=`${s.storm?'⛈':s.rain?'🌧':s.time<6||s.time>=19?'🌙':'☀️'} ${String(s.time|0).padStart(2,'0')}:00`;const i=s.inv;$('bag').innerHTML=`🎒<div style="font-size:9px">${Object.values(i).reduce((a,b)=>a+b)}</div>`;for(const [id,icon,q] of [['food','🍖',i.cooked+i.berry],['water','💧',i.water],['campfire','🔥',Math.min(i.wood/5,i.stone/2)|0],['shelter','⛺',Math.min(i.wood/12,i.fiber/6)|0]])$(id).innerHTML=icon+`<small>${q}</small>`;updateCompass();radar();}
 function applyQ(h){high=h;sun.castShadow=h;scene.fog.far=h?600:350;grass.count=h?900:300;chunkRange=h?650:380;resize()}
 function savePrefs(){try{localStorage.setItem('test1.prefs',JSON.stringify({q:qmode,m:Snd.muted}))}catch{}}
 try{const p=JSON.parse(localStorage.getItem('test1.prefs'));if(p){qmode=p.q|0;Snd.mute(!!p.m)}}catch{}
 applyQ(qmode!==2);
-function runSelfTest(){return '<h3>Self-test</h3><p>All core systems loaded.</p><button data-a="open:">Close</button>'}
-function drawMap(){const c=$('mapCanvas');if(!c)return;const x=c.getContext('2d'),w=c.width,h=c.height;x.fillStyle='#14211c';x.fillRect(0,0,w,h);const px=(v)=>w/2+v/2600*w,py=(v)=>h/2+v/2600*h;for(let j=0;j<64;j++)for(let i=0;i<64;i++)if(FOG[j*64+i]){x.fillStyle='#3c5233';x.fillRect(i/64*w,j/64*h,w/64+1,h/64+1)}const dot=(X,Z,col,r)=>{x.fillStyle=col;x.beginPath();x.arc(px(X),py(Z),r,0,7);x.fill()};PLACES.forEach((p,i)=>{if(i===0||s.found.includes(i))dot(p.x,p.y,'#58a6ff',6)});dot(s.base.set?s.base.x:0,s.base.set?s.base.z:940,'#4caf50',8);if(s.pin)dot(s.pin.x,s.pin.z,'#ffe600',6);dot(s.x,s.z,'#ffb74d',7);c.onpointerdown=e=>{const r=c.getBoundingClientRect();s.pin={x:((e.clientX-r.left)/r.width-.5)*2600,z:((e.clientY-r.top)/r.height-.5)*2600}}}
+/* FIX 16: real self-test */
+function runSelfTest(){
+ const out=[]; const t=(n,ok)=>out.push([n,!!ok]);
+ t('Terrain finite at origin', Number.isFinite(height(0,0)));
+ t('Terrain finite at islands', ISL.every(o=>Number.isFinite(height(o.cx,o.cz))));
+ t('Terrain finite at places', PLACES.every(p=>Number.isFinite(height(p.x,p.y))));
+ t('Recipes valid', Object.entries(RECIPES).every(([k,r])=>r&&typeof r==='object'&&Object.keys(r).length));
+ t('Save round-trip keeps XP', (()=>{const g=new GameServer();g.blank=JSON.stringify(g.s);g.s.xp=42;const p=g.pack();const g2=new GameServer();g2.blank=g.blank;g2.apply(p);return g2.s.xp===42})());
+ t('Valid rejects bad input', (()=>{const g=new GameServer();return !g.valid(null)&&!g.valid({v:4})&&!g.valid({v:4,x:NaN,z:0,inv:{},built:[],found:[],done:[]})})());
+ t('Craft campfire deducts materials', (()=>{const g=new GameServer();g.blank=JSON.stringify(g.s);g.s.inv.wood=5;g.s.inv.stone=2;g.craft('campfire',0,940);return g.s.inv.wood===0&&g.s.inv.stone===0})());
+ t('XP formula works', xpNeed(1)===100&&xpNeed(2)===135&&xpNeed(3)===182);
+ t('Perks defined', PERKS.length===6);
+ t('Compass element exists', !!document.getElementById('compass'));
+ t('Map canvas exists', !!document.getElementById('mapCanvas'));
+ t('Speech synthesis available', 'speechSynthesis' in window);
+ t('Audio context available', 'AudioContext' in window||'webkitAudioContext' in window);
+ const pass=out.filter(([,ok])=>ok).length;
+ return `<h3>Self-test · ${pass}/${out.length} passed</h3>`+out.map(([n,ok])=>`<p>${ok?'✅':'❌'} ${n}</p>`).join('')+'<button data-a="open:">Close</button>';
+}
+/* FIX 2: rivers on world map */
+function drawMap(){
+ const c=$('mapCanvas'); if(!c) return;
+ const x=c.getContext('2d'), w=c.width, h=c.height;
+ x.fillStyle='#14211c'; x.fillRect(0,0,w,h);
+ const px=(v)=>w/2+v/2600*w, py=(v)=>h/2+v/2600*h;
+ // fog-of-war green patches
+ for(let j=0;j<64;j++)for(let i=0;i<64;i++)if(FOG[j*64+i]){
+  x.fillStyle='#3c5233'; x.fillRect(i/64*w,j/64*h,w/64+1,h/64+1);
+ }
+ // rivers (always visible — helps navigation)
+ x.strokeStyle='#2d87a8'; x.lineWidth=3; x.lineCap='round';
+ for(const pts of RIVER_SAMPLES){
+  x.beginPath();
+  for(let i=0;i<pts.length;i++){
+   const X=px(pts[i].x), Y=py(pts[i].z);
+   if(i===0) x.moveTo(X,Y); else x.lineTo(X,Y);
+  }
+  x.stroke();
+ }
+ // dots
+ const dot=(X,Z,col,r)=>{x.fillStyle=col;x.beginPath();x.arc(px(X),py(Z),r,0,7);x.fill()};
+ PLACES.forEach((p,i)=>{if(i===0||s.found.includes(i))dot(p.x,p.y,'#58a6ff',6)});
+ dot(s.base.set?s.base.x:0,s.base.set?s.base.z:940,'#4caf50',8);
+ if(s.pin)dot(s.pin.x,s.pin.z,'#ffe600',6);
+ dot(s.x,s.z,'#ffb74d',7);
+ c.onpointerdown=e=>{const r=c.getBoundingClientRect();s.pin={x:((e.clientX-r.left)/r.width-.5)*2600,z:((e.clientY-r.top)/r.height-.5)*2600}};
+}
 const clock=new THREE.Clock(), look=new V(), want=new V();
 let saveT=0;
 R.setAnimationLoop(()=>{
@@ -591,39 +682,102 @@ R.setAnimationLoop(()=>{
  let ix=joy.x+(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0);
  let iz=joy.y+(keys.has('KeyS')||keys.has('ArrowDown')?1:0)-(keys.has('KeyW')||keys.has('ArrowUp')?1:0);
  if(open)ix=iz=0;
- const len=Math.hypot(ix,iz), sprint=len>.9&&game.canSprint(), spd=(sneak?2.5:sprint?11:6.5)*game.pace()*(game.perk('swift_stride')?1.12:1);
+ const len=Math.hypot(ix,iz), sprint=len>.9&&game.canSprint();
+ /* FIX 9: sailing speed from boat type */
+ const landSpd=(sneak?2.5:sprint?11:6.5)*game.pace()*(game.perk('swift_stride')?1.12:1);
+ const sailSpd=s.sail&&s.boat?(s.boat.k==='boat'?14:8):0;
+ const spd=s.sail?sailSpd:landSpd;
+ const prevX=s.x, prevZ=s.z, prevH=height(prevX,prevZ);
  if(len>.05){s.x+=(ix/len)*spd*dt;s.z+=(iz/len)*spd*dt;player.rotation.y=Math.atan2(ix,iz)}
+ /* FIX 4: sprain chance when sprinting down steep slope */
+ if(sprint){
+  const newH=height(s.x,s.z), dist=Math.hypot(s.x-prevX,s.z-prevZ);
+  if(dist>0.01 && (prevH-newH)/dist > 0.5 && Math.random()<dt*1.2){ game.hurt('sprain'); }
+ }
+ /* FIX 5: resting = standing still (enables rest-near-structure cosy bonus) */
+ resting = len < 0.1;
  game.tickFish(now,len>.1);
  game.tick(dt,sprint,resting);
  game.tickBots(dt,now);
  syncBuilt();
- // Jump integration
+ /* AUTO mode (Off / Gather / Hunt) */
+ if(auto===1 && swing<=0 && !s.sail && !s.under && !game.line){ if(game.gather(now)) swing=.8; }
+ else if(auto===2 && swing<=0 && !s.sail && !s.under){ const d=nearestPrey(game.activeWeapon().range); if(d){ swing=.8; attack(d); } }
+ /* Jump physics */
  if(jumpY>0||vy>0){ vy-=22*dt; jumpY+=vy*dt; if(jumpY<=0){jumpY=0;vy=0} }
  for(let i=0;i<4;i++){const b=s.built.filter(x=>x.k==='campfire')[i];fires[i].position.set(b?b.x:0,b?height(b.x,b.z)+1:0,b?b.z:0);fires[i].intensity=b?2.2:0}
  const gy=height(s.x,s.z);
  if(diving){s.oxygen=Math.max(0,s.oxygen-dt*3.2);if(s.oxygen<=0){diving=false;s.hp=Math.max(1,s.hp-8);game.say('Out of air!')}}else s.oxygen=Math.min(game.maxO2(),s.oxygen+dt*10);
  player.position.set(s.x,gy+jumpY-(diving?.7:0),s.z);
- // Animate character (before fishing overrides arms while casting)
  animate(dt,len,sprint);
  fishing();
  game.bots.forEach((b,i)=>{const m=botMeshes[i];m.g.position.set(b.x,height(b.x,b.z),b.z);m.g.rotation.y=b.ry;m.g.visible=!s.under});
  islands();
- const camD=14*zoom, camH=11*zoom;
- want.set(s.x-Math.sin(yaw)*camD,gy+camH,s.z+Math.cos(yaw)*camD);
- look.set(s.x,gy+1.2+jumpY,s.z);
+ /* FIX 6: ghost preview when planning a structure */
+ if(planK){
+  const gx=s.x+Math.sin(player.rotation.y)*3, gz=s.z+Math.cos(player.rotation.y)*3;
+  planPos={x:gx, z:gz, rot:planRot*Math.PI/4};
+  const g=ghosts[planK];
+  g.visible=true;
+  g.position.set(gx, height(gx,gz)+0.01, gz);
+  g.rotation.y=planRot*Math.PI/4;
+  const why=game.check(planK, gx, gz);
+  const targetColor = why ? 0xff4444 : 0x5aff7a;
+  if(ghostMat.color.getHex() !== targetColor) ghostMat.color.setHex(targetColor);
+  $('plan').hidden=false;
+  $('planinfo').textContent = planK + (why?' — '+why:'');
+ } else {
+  Object.values(ghosts).forEach(g=>g.visible=false);
+  $('plan').hidden=true;
+ }
+ /* Camera modes */
+ let camD=14*zoom, camH=11*zoom;
+ if(mode===1){ camD=22*zoom; camH=14*zoom; }
+ else if(mode===2){ camD=8*zoom; camH=5*zoom; }
+ if(mode===3){
+  want.set(s.x, gy+1.7+jumpY, s.z);
+  const fx=s.x+Math.sin(player.rotation.y)*10, fz=s.z+Math.cos(player.rotation.y)*10;
+  look.set(fx, gy+1.6+jumpY, fz);
+ } else {
+  want.set(s.x-Math.sin(yaw)*camD,gy+camH,s.z+Math.cos(yaw)*camD);
+  look.set(s.x,gy+1.2+jumpY,s.z);
+ }
  if(snap){cam.position.copy(want);snap=false}else cam.position.lerp(want,1-Math.exp(-8*dt));
  cam.lookAt(look);
+ player.visible = mode !== 3;
  sun.position.set(s.x+35,gy+60,s.z+25); sun.target.position.copy(player.position);
+ /* FIX 3: lightning flash on thunder */
  const day=clamp(Math.sin((s.time-6)/12*Math.PI)*1.6+.4,0,1);
- hemi.intensity=.35+day*.9; sun.intensity=.2+day*1.8;
+ if(flash>0)flash=Math.max(0,flash-dt*2.5);
+ hemi.intensity=.35+day*.9+flash*6; sun.intensity=.2+day*1.8+flash*18;
  scene.background.setHSL(.58,.45*(1-day*.5),.04+day*.62);
- scene.fog.color.copy(scene.background); scene.fog.far=(s.rain?260:600)*(high?1:.7);
- rain.visible=s.rain&&!s.under; if(rain.visible){for(let i=0;i<1200;i++){const y=(rp[i*3+1]-dt*28)%40;rp[i*3+1]=y<0?40:y}rainGeo.attributes.position.needsUpdate=true;rain.position.set(s.x-s.x%10-10,gy-5,s.z-s.z%10-10);if(Math.random()<dt*.2)Snd.thunder()}
+ scene.fog.color.copy(scene.background);
+ scene.fog.far=(s.rain?260:600)*(high?1:.7);
+ /* underwater fog */
+ if(diving){ scene.fog.color.setHex(0x0b3a4a); scene.fog.near=2; scene.fog.far=40; }
+ else { scene.fog.near=0; }
+ rain.visible=s.rain&&!s.under;
+ if(rain.visible){
+  for(let i=0;i<1200;i++){const y=(rp[i*3+1]-dt*28)%40;rp[i*3+1]=y<0?40:y}
+  rainGeo.attributes.position.needsUpdate=true;
+  rain.position.set(s.x-s.x%10-10,gy-5,s.z-s.z%10-10);
+  if(Math.random()<dt*.2){ Snd.thunder(); flash=0.5; }
+ }
  if((stepT-=dt)<=0&&len>.2){stepT=.42/spd*6;Snd.step()}
  R.render(scene,cam);
  if(game.msg){$('toast').textContent=game.msg;game.msg='';toastT=4}
  if((toastT-=dt)<=0)$('toast').textContent='';
  if((saveT+=dt)>60){saveT=0;game.save()}
+ /* FIX 17: FPS overlay + FIX 18: auto-downgrade below 35 FPS */
+ fpsN++; fpsT+=dt;
+ if(fpsT>=1){
+  fps=Math.round(fpsN/fpsT); fpsN=0; fpsT=0;
+  if(showPerf){ $('perf').hidden=false; $('perf').textContent=fps+' fps · lv '+s.level+' · '+Math.round(s.hp)+'hp'; }
+  else { $('perf').hidden=true; }
+  if(qmode===0 && fps<35 && high){
+   if(++lowN>=3){ qmode=2; applyQ(false); lowN=0; game.say('Low FPS detected — switched to Eco quality'); }
+  } else lowN=0;
+ }
  hud();
 });
 addEventListener('pagehide',()=>game.save());
